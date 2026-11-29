@@ -1,6 +1,7 @@
 const WEEKDAYS_JA = ["日", "月", "火", "水", "木", "金", "土"];
 const DEFAULT_WEEKEND_DAYS = new Set([0, 6]);
 const ONE_DAY_MS = 86400000;
+const HALF_DAY_MS = ONE_DAY_MS / 2;
 const MAX_DATE_MS = 8640000000000000;
 // A local calendar date can extend one day beyond the UTC Date limits.
 const MAX_CALENDAR_DAY_MS = MAX_DATE_MS + ONE_DAY_MS;
@@ -8,16 +9,6 @@ const GREGORIAN_CYCLE_MS = 146097 * ONE_DAY_MS;
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 const OFFSET_DATE_TIME = /^((?:\d{4}|[+-]\d{6}))-(\d{2})-(\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i;
 function toValidDate(input) {
-    if (typeof input === "string" && DATE_ONLY.test(input)) {
-        const [year, month, day] = input.split("-").map(Number);
-        const date = new Date(0);
-        date.setHours(0, 0, 0, 0);
-        date.setFullYear(year, month - 1, day);
-        if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) {
-            throw new TypeError("Invalid date");
-        }
-        return date;
-    }
     const date = input instanceof Date
         ? new Date(input.getTime())
         : new Date(input);
@@ -40,12 +31,6 @@ function checkedUtcDay(year, month, day) {
     }
     return value;
 }
-function dateOnlyDay(input) {
-    if (typeof input !== "string" || !DATE_ONLY.test(input))
-        return undefined;
-    const [year, month, day] = input.split("-").map(Number);
-    return checkedUtcDay(year, month, day);
-}
 function utcDateParts(day) {
     const cycles = Math.floor(day / GREGORIAN_CYCLE_MS);
     const date = new Date(day - cycles * GREGORIAN_CYCLE_MS);
@@ -56,9 +41,7 @@ function utcDateParts(day) {
     };
 }
 function createFormatter(timeZone) {
-    if (timeZone === undefined)
-        return undefined;
-    if (/^[+-]/.test(timeZone))
+    if (timeZone !== undefined && /^[+-]/.test(timeZone))
         throw new RangeError("Expected an IANA time zone name");
     return new Intl.DateTimeFormat("en-US", {
         timeZone,
@@ -76,21 +59,18 @@ function createFormatter(timeZone) {
 }
 // Express the zoned wall clock on the UTC timeline for offset and day arithmetic.
 function wallTime(instant, formatter) {
-    const parts = Object.fromEntries(formatter.formatToParts(new Date(instant))
+    const parts = Object.fromEntries(formatter.formatToParts(instant)
         .map(({ type, value }) => [type, value]));
     const year = Number(parts.year);
     const day = utcDay(parts.era === "BC" ? 1 - year : year, Number(parts.month), Number(parts.day));
     return day + (Number(parts.hour) * 3600 + Number(parts.minute) * 60 + Number(parts.second)) * 1000;
 }
 function calendarDay(input, formatter) {
-    if (!formatter) {
-        const date = toValidDate(input);
-        return utcDay(date.getFullYear(), date.getMonth() + 1, date.getDate());
-    }
     if (typeof input === "string") {
-        const day = dateOnlyDay(input);
-        if (day !== undefined)
-            return day;
+        if (DATE_ONLY.test(input)) {
+            const [year, month, day] = input.split("-").map(Number);
+            return checkedUtcDay(year, month, day);
+        }
         const match = OFFSET_DATE_TIME.exec(input);
         if (!match)
             throw new TypeError("Expected YYYY-MM-DD or an ISO date-time with an offset");
@@ -99,7 +79,7 @@ function calendarDay(input, formatter) {
     const time = wallTime(toValidDate(input).getTime(), formatter);
     return Math.floor(time / ONE_DAY_MS) * ONE_DAY_MS;
 }
-function zonedDayStart(day, formatter) {
+function dayStart(day, formatter) {
     const first = Math.max(-MAX_DATE_MS, day - ONE_DAY_MS * 2);
     const last = Math.min(MAX_DATE_MS, day + ONE_DAY_MS * 2);
     const offsets = new Set();
@@ -137,6 +117,26 @@ function zonedDayStart(day, formatter) {
     }
     return Number.isFinite(earliest) ? new Date(earliest) : undefined;
 }
+function dayExists(day, formatter) {
+    if (Math.abs(day) < MAX_DATE_MS - 2 * ONE_DAY_MS) {
+        // Any instant on the requested date proves it exists. UTC noon usually suffices.
+        const noon = day + HALF_DAY_MS;
+        const followingDay = day + ONE_DAY_MS;
+        const wallAtNoon = wallTime(noon, formatter);
+        if (wallAtNoon >= day && wallAtNoon < followingDay)
+            return true;
+        // Try to reach local noon using the offset observed at UTC noon.
+        const offset = wallAtNoon - noon;
+        const adjustedNoon = noon - offset;
+        if (Math.abs(adjustedNoon) <= MAX_DATE_MS) {
+            const adjustedWall = wallTime(adjustedNoon, formatter);
+            if (adjustedWall >= day && adjustedWall < followingDay)
+                return true;
+        }
+    }
+    // Confirm dates near transitions and the Date limits with the day-start search.
+    return dayStart(day, formatter) !== undefined;
+}
 function weekdayOf(day) {
     const weekday = (day / ONE_DAY_MS + 4) % 7;
     return (weekday + 7) % 7;
@@ -173,27 +173,20 @@ function workingDateSet(input, formatter) {
     }
     return dates;
 }
-function dayStart(day, formatter) {
-    if (formatter)
-        return zonedDayStart(day, formatter);
-    const { year, month, day: dayOfMonth } = utcDateParts(day);
-    const local = new Date(0);
-    local.setHours(0, 0, 0, 0);
-    local.setFullYear(year, month - 1, dayOfMonth);
-    return local.getDate() === dayOfMonth ? local : undefined;
-}
 function checkedDayStart(day, formatter) {
     const start = dayStart(day, formatter);
     if (!start)
         throw new TypeError("Invalid date");
     return start;
 }
-function businessDayStart(candidate, rules, formatter) {
-    if (rules.holidays.has(candidate))
+function isScheduledBusinessDay(day, rules) {
+    return !rules.holidays.has(day)
+        && (rules.workingDates.has(day) || !rules.weekendDays.has(weekdayOf(day)));
+}
+function businessDayStart(day, rules, formatter) {
+    if (!isScheduledBusinessDay(day, rules))
         return undefined;
-    if (rules.weekendDays.has(weekdayOf(candidate)) && !rules.workingDates.has(candidate))
-        return undefined;
-    return dayStart(candidate, formatter);
+    return dayStart(day, formatter);
 }
 export function formatJaDate(input, options = {}) {
     const formatter = createFormatter(options.timeZone);
@@ -219,7 +212,7 @@ export function addCalendarDays(input, amount, options = {}) {
     if (amount === 0)
         return startOfDay(input, options);
     const formatter = createFormatter(options.timeZone);
-    const start = dateOnlyDay(input) ?? calendarDay(input, formatter);
+    const start = calendarDay(input, formatter);
     const targetDay = start / ONE_DAY_MS + amount;
     if (Math.abs(targetDay) > MAX_CALENDAR_DAY_MS / ONE_DAY_MS)
         throw new TypeError("Invalid date");
@@ -231,7 +224,7 @@ export function addCalendarMonths(input, amount, options = {}) {
     if (amount === 0)
         return startOfDay(input, options);
     const formatter = createFormatter(options.timeZone);
-    const { year, month, day } = utcDateParts(dateOnlyDay(input) ?? calendarDay(input, formatter));
+    const { year, month, day } = utcDateParts(calendarDay(input, formatter));
     const monthIndex = year * 12 + month - 1 + amount;
     const targetYear = Math.floor(monthIndex / 12);
     const targetMonth = monthIndex - targetYear * 12 + 1;
@@ -246,8 +239,8 @@ function calendarDaysBetween(start, end) {
 }
 export function countCalendarDays(from, to, options = {}) {
     const formatter = createFormatter(options.timeZone);
-    const start = dateOnlyDay(from) ?? calendarDay(from, formatter);
-    const end = dateOnlyDay(to) ?? calendarDay(to, formatter);
+    const start = calendarDay(from, formatter);
+    const end = calendarDay(to, formatter);
     return calendarDaysBetween(start, end);
 }
 export function formatRelativeJaDate(input, baseInput = new Date(), options = {}) {
@@ -270,9 +263,9 @@ export function isWeekendJP(input, options = {}) {
 }
 export function isBusinessDay(input, options = {}) {
     const formatter = createFormatter(options.timeZone);
-    const day = dateOnlyDay(input) ?? calendarDay(input, formatter);
+    const day = calendarDay(input, formatter);
     const rules = businessDayRules(options, formatter);
-    return businessDayStart(day, rules, formatter) !== undefined;
+    return isScheduledBusinessDay(day, rules) && dayExists(day, formatter);
 }
 function validateBusinessDayAmount(amount) {
     if (!Number.isSafeInteger(amount))
@@ -310,22 +303,34 @@ function countBusinessDaysBetween(start, end, rules, formatter) {
     if (start === end)
         return 0;
     const direction = Math.sign(end - start);
-    const first = start + direction * ONE_DAY_MS;
+    const step = direction * ONE_DAY_MS;
+    const first = start + step;
     let count = 0;
-    for (const _ of businessDaysBetween(first, end, rules, formatter)) {
-        count += direction;
+    if (rules.weekendDays.size === WEEKDAYS_JA.length) {
+        for (const day of rules.workingDates) {
+            if (direction * (day - first) < 0 || direction * (end - day) < 0)
+                continue;
+            if (!rules.holidays.has(day) && dayExists(day, formatter))
+                count += direction;
+        }
+        return count;
     }
-    return count;
+    for (let day = first;; day += step) {
+        if (isScheduledBusinessDay(day, rules) && dayExists(day, formatter))
+            count += direction;
+        if (day === end)
+            return count;
+    }
 }
 export function countBusinessDays(from, to, options = {}) {
     const formatter = createFormatter(options.timeZone);
-    const start = dateOnlyDay(from) ?? calendarDay(from, formatter);
-    const end = dateOnlyDay(to) ?? calendarDay(to, formatter);
+    const start = calendarDay(from, formatter);
+    const end = calendarDay(to, formatter);
     return countBusinessDaysBetween(start, end, businessDayRules(options, formatter), formatter);
 }
 function iterateBusinessDaysBetween(from, to, rules, formatter) {
-    const start = dateOnlyDay(from) ?? calendarDay(from, formatter);
-    const end = dateOnlyDay(to) ?? calendarDay(to, formatter);
+    const start = calendarDay(from, formatter);
+    const end = calendarDay(to, formatter);
     return businessDaysBetween(start, end, rules, formatter);
 }
 function* businessDaysBetween(start, end, rules, formatter) {
@@ -362,8 +367,8 @@ export function createBusinessCalendar(options = {}) {
     const rules = businessDayRules(options, formatter);
     return {
         isBusinessDay(input) {
-            const day = dateOnlyDay(input) ?? calendarDay(input, formatter);
-            return businessDayStart(day, rules, formatter) !== undefined;
+            const day = calendarDay(input, formatter);
+            return isScheduledBusinessDay(day, rules) && dayExists(day, formatter);
         },
         nextBusinessDay(input) {
             return moveBusinessDays(calendarDay(input, formatter), 1, rules, formatter);
@@ -373,8 +378,8 @@ export function createBusinessCalendar(options = {}) {
             return moveBusinessDays(calendarDay(input, formatter), amount, rules, formatter);
         },
         countBusinessDays(from, to) {
-            const start = dateOnlyDay(from) ?? calendarDay(from, formatter);
-            const end = dateOnlyDay(to) ?? calendarDay(to, formatter);
+            const start = calendarDay(from, formatter);
+            const end = calendarDay(to, formatter);
             return countBusinessDaysBetween(start, end, rules, formatter);
         },
         listBusinessDays(from, to) {

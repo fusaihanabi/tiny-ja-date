@@ -20,7 +20,7 @@ directly in a browser, use [unpkg](https://unpkg.com/tiny-ja-date/dist/index.js)
 or [jsDelivr](https://cdn.jsdelivr.net/npm/tiny-ja-date/dist/index.js).
 Both import examples are available in the demo. [CDN examples](https://fusaihanabi.github.io/tiny-ja-date/#cdn)
 
-Version 1.7.1 was verified on Windows x64 with Node.js 26.13.1, npm 11.20.0,
+Version 2.0.0 was verified on Windows x64 with Node.js 26.13.1, npm 11.20.0,
 and TypeScript 5.9.3. Time zone calculations use the runtime's
 `Intl.DateTimeFormat` and its time zone data.
 
@@ -444,8 +444,10 @@ isBusinessDay("2026-11-21", { ...options, holidays: ["2026-11-21"] }) // false
 
 All public functions accept an optional `timeZone` such as `"Asia/Tokyo"`.
 The selected zone applies to input dates, base dates, range endpoints,
-holidays, and working dates. Omitting it uses the runtime's local time zone. Unrecognized IANA
-names throw a `RangeError`.
+holidays, and working dates. Omitting it uses the runtime's local time zone
+and applies the same rules as selecting that zone explicitly.
+A business calendar keeps the time zone selected at creation.
+Unrecognized IANA names throw a `RangeError`.
 
 ```ts
 const tokyo = { timeZone: "Asia/Tokyo" }
@@ -466,10 +468,35 @@ nextBusinessDay("2026-11-20", { ...tokyo, holidays: ["2026-11-23"] }).toISOStrin
 | --- | --- |
 | `"2026-11-24"` | The calendar date as written in the selected zone. |
 | A `Date`, a Unix timestamp in milliseconds, or `"2026-11-23T15:30:00Z"` | An instant. The functions use its calendar date in the selected zone. |
-| `"2026-11-24T00:30:00"` or other string formats | Follows JavaScript's `Date` parsing when `timeZone` is omitted. With an explicit `timeZone`, these inputs throw a `TypeError`. |
+| `"2026-11-24T00:30:00"`, `"2026/11/24"`, or other string formats | Throws a `TypeError`. |
 
-An invalid calendar date such as `2026-02-30` throws a `TypeError`.
+A string with an invalid Gregorian date, such as `2026-02-30` or
+`2026-02-30T00:00:00+09:00`, throws a `TypeError`.
 When time matters, use ISO 8601 with `Z` or a numeric offset such as `+09:00`.
+
+A time zone can skip an entire date, for example when it changes sides of the
+International Date Line. A `YYYY-MM-DD` string for a skipped date still works
+for display and as the starting point for a calendar-day, calendar-month, or
+business-day move. Asking for that day's start throws a `TypeError`, and
+business-day checks treat it as closed.
+
+### Upgrading to 2.0
+
+In 1.x, omitting `timeZone` let the runtime's `Date` parse offsetless date-time
+strings and other formats. In 2.0, use `YYYY-MM-DD` for a calendar date or add
+the intended offset when passing a time. Use the numeric `Date` constructor
+to supply a time in the runtime's local zone. The same change applies to
+input dates, base dates, range endpoints, `holidays`, and `workingDates`.
+
+```ts
+// A 1.x example that throws a TypeError in 2.0.
+// formatIsoDate("2026-11-24T00:30:00")
+
+const tokyo = { timeZone: "Asia/Tokyo" }
+formatIsoDate("2026-11-24", tokyo) // "2026-11-24"
+formatIsoDate("2026-11-24T00:30:00+09:00", tokyo) // "2026-11-24" for 00:30 in Tokyo
+formatIsoDate(new Date(2026, 10, 24, 0, 30)) // "2026-11-24" for 00:30 in the runtime's zone
+```
 
 ### Upgrading from 0.1
 

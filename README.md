@@ -19,7 +19,7 @@ npm install tiny-ja-date
 
 ブラウザでは [unpkg](https://unpkg.com/tiny-ja-date/dist/index.js) または [jsDelivr](https://cdn.jsdelivr.net/npm/tiny-ja-date/dist/index.js) から ES モジュールを読み込めます。[CDN の使用例](https://fusaihanabi.github.io/tiny-ja-date/#cdn)
 
-パッケージは ES モジュールと TypeScript 型定義を提供します。1.7.1 は Windows x64、Node.js 26.13.1、npm 11.20.0、TypeScript 5.9.3 で検証しました。タイムゾーンの計算には実行環境の `Intl.DateTimeFormat` とタイムゾーンデータを使います。
+パッケージは ES モジュールと TypeScript 型定義を提供します。2.0.0 は Windows x64、Node.js 26.13.1、npm 11.20.0、TypeScript 5.9.3 で検証しました。タイムゾーンの計算には実行環境の `Intl.DateTimeFormat` とタイムゾーンデータを使います。
 
 <a id="usage"></a>
 
@@ -369,7 +369,7 @@ isBusinessDay("2026-11-21", { ...options, holidays: ["2026-11-21"] }) // false
 
 ## タイムゾーン
 
-すべての公開関数で `"Asia/Tokyo"` などの `timeZone` を指定できます。選択したタイムゾーンは入力日、基準日、期間の両端、休業日、臨時営業日に適用されます。省略時は実行環境のローカルタイムゾーンを使います。認識できない IANA の名前は `RangeError` になります。
+すべての公開関数で `"Asia/Tokyo"` などの `timeZone` を指定できます。選択したタイムゾーンは入力日、基準日、期間の両端、休業日、臨時営業日に適用されます。省略時は実行環境のローカルタイムゾーンを使い、そのタイムゾーンを明示した場合と同じ規則で処理します。`createBusinessCalendar` は作成時にタイムゾーンを確定します。認識できない IANA の名前は `RangeError` になります。
 
 ```ts
 const tokyo = { timeZone: "Asia/Tokyo" }
@@ -392,9 +392,25 @@ nextBusinessDay("2026-11-20", { ...tokyo, holidays: ["2026-11-23"] }).toISOStrin
 | --- | --- |
 | `"2026-11-24"` | 選択したタイムゾーンで、文字列どおりの暦日として扱います。 |
 | `Date`、ミリ秒単位の Unix タイムスタンプ、`"2026-11-23T15:30:00Z"` など | 特定の時刻として扱い、選択したタイムゾーンでの暦日を使います。 |
-| `"2026-11-24T00:30:00"` など、その他の文字列形式 | `timeZone` を省略した場合は JavaScript の `Date` の解釈に従います。明示した場合は `TypeError` になります。 |
+| `"2026-11-24T00:30:00"` や `"2026/11/24"` など、その他の文字列形式 | `TypeError` になります。 |
 
-`2026-02-30` のように存在しない暦日を指定すると `TypeError` になります。時刻まで指定する場合は、`Z` または `+09:00` などの数値オフセットを含む ISO 8601 形式を使います。
+`2026-02-30` や `2026-02-30T00:00:00+09:00` のようにグレゴリオ暦に存在しない日付を含む文字列は `TypeError` になります。時刻まで指定する場合は、`Z` または `+09:00` などの数値オフセットを含む ISO 8601 形式を使います。
+
+日付変更線の移動などでタイムゾーン上の丸一日が飛んだ場合でも、`YYYY-MM-DD` 形式ならその暦日の表示や、暦日・営業日を移動する際の起点に使えます。その日の開始時刻を求めると `TypeError` になり、営業日判定では休業日として扱います。
+
+### 2.0 への移行
+
+1.x では `timeZone` を省略すると、オフセットなしの日時文字列などを実行環境の `Date` が解釈していました。2.0 では、日付だけを渡す場合は `YYYY-MM-DD` に揃え、時刻も渡す場合は意図したオフセットを明示してください。実行環境のローカル時刻を指定するには `Date` の数値引数も使えます。入力日、基準日、期間の両端、`holidays`、`workingDates` に同じ変更が適用されます。
+
+```ts
+// 1.x の例。2.0 では TypeError になります。
+// formatIsoDate("2026-11-24T00:30:00")
+
+const tokyo = { timeZone: "Asia/Tokyo" }
+formatIsoDate("2026-11-24", tokyo) // "2026-11-24"
+formatIsoDate("2026-11-24T00:30:00+09:00", tokyo) // "2026-11-24"（東京の 00:30 を指定）
+formatIsoDate(new Date(2026, 10, 24, 0, 30)) // "2026-11-24"（実行環境の 00:30 を指定）
+```
 
 <a id="upgrading-from-01"></a>
 

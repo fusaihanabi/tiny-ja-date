@@ -35,7 +35,7 @@ describe("createBusinessCalendar", () => {
 
     expect(calendar.isBusinessDay("2026-11-21")).toBe(false)
     expect(calendar.nextBusinessDay("2026-11-20")).toEqual(new Date(2026, 10, 23))
-    expect(calendar.addBusinessDays("2026-11-20T12:30:00", 0)).toEqual(new Date(2026, 10, 20))
+    expect(calendar.addBusinessDays(new Date(2026, 10, 20, 12, 30), 0)).toEqual(new Date(2026, 10, 20))
     expect(calendar.countBusinessDays("2026-11-20", "2026-11-24")).toBe(2)
   })
 
@@ -209,6 +209,7 @@ describe("weekendDays", () => {
 describe("timeZone", () => {
   const tokyo = { timeZone: "Asia/Tokyo" }
   const losAngeles = { timeZone: "America/Los_Angeles" }
+  const localZone = { timeZone: new Intl.DateTimeFormat().resolvedOptions().timeZone }
 
   it("projects an instant into the requested calendar date and weekday", () => {
     const instant = new Date("2026-11-20T15:30:00Z")
@@ -224,6 +225,51 @@ describe("timeZone", () => {
     expect(formatJaDate("0000-01-01", tokyo)).toBe("0年1月1日（土）")
     expect(() => formatJaDate("2026-02-30", tokyo)).toThrow(TypeError)
   })
+
+  it("uses the same dates when the runtime zone is omitted or selected explicitly", () => {
+    const instant = "2026-11-20T15:30:00Z"
+    const date = "2026-11-24"
+    expect(formatJaDate(instant)).toBe(formatJaDate(instant, localZone))
+    expect(formatIsoDate(instant)).toBe(formatIsoDate(instant, localZone))
+    expect(formatRelativeJaDate(instant, date)).toBe(formatRelativeJaDate(instant, date, localZone))
+    expect(isWeekendJP(instant)).toBe(isWeekendJP(instant, localZone))
+    expect(startOfDay(instant)).toEqual(startOfDay(instant, localZone))
+    expect(addCalendarDays(instant, 1)).toEqual(addCalendarDays(instant, 1, localZone))
+    expect(addCalendarMonths(instant, -1)).toEqual(addCalendarMonths(instant, -1, localZone))
+    expect(countCalendarDays(instant, date)).toBe(countCalendarDays(instant, date, localZone))
+
+    const rules = {
+      holidays: ["2026-11-23T04:00:00Z"],
+      workingDates: ["2026-11-21T15:00:00Z"],
+    }
+    const zonedRules = { ...rules, ...localZone }
+    expect(isBusinessDay(instant, rules)).toBe(isBusinessDay(instant, zonedRules))
+    expect(nextBusinessDay(instant, rules)).toEqual(nextBusinessDay(instant, zonedRules))
+    expect(addBusinessDays(instant, 2, rules)).toEqual(addBusinessDays(instant, 2, zonedRules))
+    expect(countBusinessDays(instant, date, rules)).toBe(countBusinessDays(instant, date, zonedRules))
+    expect(listBusinessDays(instant, date, rules)).toEqual(listBusinessDays(instant, date, zonedRules))
+
+    const calendar = createBusinessCalendar(rules)
+    const zonedCalendar = createBusinessCalendar(zonedRules)
+    expect(calendar.countBusinessDays(instant, date)).toBe(zonedCalendar.countBusinessDays(instant, date))
+    expect([...calendar.iterateBusinessDays(instant, date)])
+      .toEqual([...zonedCalendar.iterateBusinessDays(instant, date)])
+  })
+
+  it.each(["2026-02-30T00:00:00+09:00", "2026-11-24T00:30:00", "2026/11/24"])(
+    "rejects %s with the runtime zone omitted or selected explicitly",
+    (input) => {
+      for (const options of [undefined, localZone]) {
+        expect(() => formatIsoDate(input, options)).toThrow(TypeError)
+        expect(() => startOfDay(input, options)).toThrow(TypeError)
+        expect(() => formatRelativeJaDate("2026-11-24", input, options)).toThrow(TypeError)
+        expect(() => countBusinessDays("2026-11-24", input, options)).toThrow(TypeError)
+        expect(() => createBusinessCalendar({ ...options, holidays: [input] })).toThrow(TypeError)
+        expect(() => createBusinessCalendar({ ...options, workingDates: [input] })).toThrow(TypeError)
+        expect(() => createBusinessCalendar(options).addBusinessDays(input, 1)).toThrow(TypeError)
+      }
+    },
+  )
 
   it("uses the requested time zone for both dates and the default base", () => {
     vi.useFakeTimers()
@@ -262,6 +308,26 @@ describe("timeZone", () => {
   it("skips a weekday that does not exist in the selected zone", () => {
     expect(nextBusinessDay("2011-12-29", { timeZone: "Pacific/Apia" }).toISOString())
       .toBe("2012-01-01T10:00:00.000Z")
+  })
+
+  it("uses a skipped date as a calendar label and as a starting point for nonzero moves", () => {
+    const apia = { timeZone: "Pacific/Apia" }
+    const zones = localZone.timeZone === apia.timeZone ? [apia, undefined] : [apia]
+    const skipped = "2011-12-30"
+    for (const options of zones) {
+      expect(formatIsoDate(skipped, options)).toBe(skipped)
+      expect(countCalendarDays("2011-12-29", skipped, options)).toBe(1)
+      expect(isBusinessDay(skipped, options)).toBe(false)
+      expect(nextBusinessDay(skipped, options).toISOString()).toBe("2012-01-01T10:00:00.000Z")
+      expect(addBusinessDays(skipped, -1, options).toISOString()).toBe("2011-12-29T10:00:00.000Z")
+      expect(() => startOfDay(skipped, options)).toThrow(TypeError)
+      expect(() => addBusinessDays(skipped, 0, options)).toThrow(TypeError)
+
+      const calendar = createBusinessCalendar(options)
+      expect(calendar.nextBusinessDay(skipped).toISOString()).toBe("2012-01-01T10:00:00.000Z")
+      expect(calendar.countBusinessDays("2011-12-29", skipped)).toBe(0)
+      expect(() => calendar.addBusinessDays(skipped, 0)).toThrow(TypeError)
+    }
   })
 
   it("rejects unknown zones and invalid or ambiguous input strings", () => {
@@ -352,7 +418,7 @@ describe("countCalendarDays", () => {
     expect(countCalendarDays("2026-11-21", instant, tokyo)).toBe(0)
     expect(countCalendarDays("2026-11-21", instant.getTime(), { timeZone: "America/Los_Angeles" }))
       .toBe(-1)
-    expect(countCalendarDays(new Date(2026, 10, 21, 23, 30), "2026-11-22T00:30:00")).toBe(1)
+    expect(countCalendarDays(new Date(2026, 10, 21, 23, 30), new Date(2026, 10, 22, 0, 30))).toBe(1)
   })
 
   it("counts across month and year boundaries, including a leap day", () => {
@@ -514,8 +580,9 @@ describe("formatIsoDate", () => {
   })
 
   it("uses local dates when no time zone is provided", () => {
-    expect(formatIsoDate(new Date(2026, 0, 2, 23, 30))).toBe("2026-01-02")
-    expect(formatIsoDate("2026-01-02T23:30:00")).toBe("2026-01-02")
+    const localTime = new Date(2026, 0, 2, 23, 30)
+    expect(formatIsoDate(localTime)).toBe("2026-01-02")
+    expect(formatIsoDate(localTime.toISOString())).toBe("2026-01-02")
   })
 
   it("checks the four-digit year after time zone conversion", () => {
@@ -733,6 +800,50 @@ describe("countBusinessDays", () => {
     expect(countBusinessDays("2011-12-29", "2012-01-02", apia)).toBe(1)
     expect(countBusinessDays("2012-01-02", "2011-12-29", apia)).toBe(-1)
     expect(countBusinessDays("2011-12-29", "2011-12-30", apia)).toBe(0)
+  })
+
+  it("counts only existing exceptions when all weekdays are closed", () => {
+    const calendar = createBusinessCalendar({
+      timeZone: "Pacific/Apia",
+      weekendDays: [0, 1, 2, 3, 4, 5, 6],
+      workingDates: ["2011-12-29", "2011-12-30", "2011-12-31", "2012-01-02"],
+      holidays: ["2011-12-31"],
+    })
+    expect(calendar.countBusinessDays("2011-12-28", "2012-01-02")).toBe(2)
+    expect(calendar.countBusinessDays("2012-01-02", "2011-12-28")).toBe(-1)
+  })
+
+  it("counts a date that exists after skipped midnight and one that starts twice", () => {
+    expect(countBusinessDays("1985-12-31", "1986-01-01", { timeZone: "Asia/Kathmandu" })).toBe(1)
+    expect(countBusinessDays("2026-10-31", "2026-11-01", {
+      timeZone: "America/Havana",
+      weekendDays: [],
+    })).toBe(1)
+  })
+
+  it("counts consistently with listing near both Date bounds", () => {
+    const limit = 8_640_000_000_000_000
+    const ranges = [
+      { from: limit - 4 * 86_400_000, to: limit, timeZone: "Pacific/Kiritimati" },
+      { from: -limit + 4 * 86_400_000, to: -limit, timeZone: "America/Los_Angeles" },
+    ]
+    for (const { from, to, timeZone } of ranges) {
+      const options = { timeZone, weekendDays: [] }
+      const origin = startOfDay(from, options).getTime()
+      const included = listBusinessDays(from, to, options).filter((date) => date.getTime() !== origin)
+      expect(countBusinessDays(from, to, options)).toBe(Math.sign(to - from) * included.length)
+    }
+  })
+
+  it("counts a decade without searching for every day's start", () => {
+    const formatParts = vi.spyOn(Intl.DateTimeFormat.prototype, "formatToParts")
+    try {
+      const count = countBusinessDays("2020-01-01", "2030-01-01", { timeZone: "Asia/Tokyo" })
+      expect(count).toBe(2609)
+      expect(formatParts.mock.calls.length).toBeLessThanOrEqual(count * 2)
+    } finally {
+      formatParts.mockRestore()
+    }
   })
 
   it("recovers positive and negative amounts passed to addBusinessDays", () => {
