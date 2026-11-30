@@ -20,9 +20,9 @@ directly in a browser, use [unpkg](https://unpkg.com/tiny-ja-date/dist/index.js)
 or [jsDelivr](https://cdn.jsdelivr.net/npm/tiny-ja-date/dist/index.js).
 Both import examples are available in the demo. [CDN examples](https://fusaihanabi.github.io/tiny-ja-date/#cdn)
 
-Version 2.0.0 was verified on Windows x64 with Node.js 26.13.1, npm 11.20.0,
-and TypeScript 5.9.3. Time zone calculations use the runtime's
-`Intl.DateTimeFormat` and its time zone data.
+Version 2.0.1 was verified on Windows x64 with Node.js 26.13.1, npm 11.20.0,
+and TypeScript 5.9.3. Time zone calculations use the runtime's `Date`,
+`Intl.DateTimeFormat`, and time zone data.
 
 ## Usage
 

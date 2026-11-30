@@ -19,7 +19,7 @@ npm install tiny-ja-date
 
 ブラウザでは [unpkg](https://unpkg.com/tiny-ja-date/dist/index.js) または [jsDelivr](https://cdn.jsdelivr.net/npm/tiny-ja-date/dist/index.js) から ES モジュールを読み込めます。[CDN の使用例](https://fusaihanabi.github.io/tiny-ja-date/#cdn)
 
-パッケージは ES モジュールと TypeScript 型定義を提供します。2.0.0 は Windows x64、Node.js 26.13.1、npm 11.20.0、TypeScript 5.9.3 で検証しました。タイムゾーンの計算には実行環境の `Intl.DateTimeFormat` とタイムゾーンデータを使います。
+パッケージは ES モジュールと TypeScript 型定義を提供します。2.0.1 は Windows x64、Node.js 26.13.1、npm 11.20.0、TypeScript 5.9.3 で検証しました。タイムゾーンの計算には実行環境の `Date`、`Intl.DateTimeFormat`、タイムゾーンデータを使います。
 
 <a id="usage"></a>
 

@@ -765,6 +765,7 @@ describe("addBusinessDays", () => {
 
 describe("countBusinessDays", () => {
   const tokyo = { timeZone: "Asia/Tokyo", holidays: ["2026-11-23"] }
+  const localZone = { timeZone: new Intl.DateTimeFormat().resolvedOptions().timeZone }
 
   it("counts in both directions across weekends and holidays", () => {
     expect(countBusinessDays("2026-11-20", "2026-11-25", tokyo)).toBe(2)
@@ -821,11 +822,41 @@ describe("countBusinessDays", () => {
     })).toBe(1)
   })
 
+  it.each([
+    ["2026-11-30", 21, -20],
+    ["2026-12-01", 22, -21],
+    ["2026-12-02", 23, -22],
+  ])("preserves directional counts and exception precedence through %s", (to, forward, backward) => {
+    const from = "2026-11-01"
+    const rules = { holidays: ["2026-11-23"], workingDates: ["2026-11-21", "2026-11-23"] }
+    for (const options of [rules, { ...rules, ...localZone }]) {
+      expect(countBusinessDays(from, to, options)).toBe(forward)
+      expect(createBusinessCalendar(options).countBusinessDays(to, from)).toBe(backward)
+    }
+  })
+
+  it.each([
+    ["America/Los_Angeles", "2026-02-20", "2026-03-25", 33, -33],
+    ["Pacific/Apia", "2011-12-01", "2012-01-02", 31, -31],
+    ["Pacific/Apia", "2011-11-30", "2011-12-30", 29, -30],
+  ])("counts long ranges in %s across zone transitions", (timeZone, from, to, forward, backward) => {
+    const rules = { weekendDays: [] }
+    const explicit = { ...rules, timeZone }
+    const optionsList = localZone.timeZone === timeZone ? [explicit, rules] : [explicit]
+    for (const options of optionsList) {
+      expect(countBusinessDays(from, to, options)).toBe(forward)
+      expect(createBusinessCalendar(options).countBusinessDays(to, from)).toBe(backward)
+    }
+  })
+
   it("counts consistently with listing near both Date bounds", () => {
     const limit = 8_640_000_000_000_000
+    const span = 40 * 86_400_000
     const ranges = [
-      { from: limit - 4 * 86_400_000, to: limit, timeZone: "Pacific/Kiritimati" },
-      { from: -limit + 4 * 86_400_000, to: -limit, timeZone: "America/Los_Angeles" },
+      { from: limit - span, to: limit, timeZone: "Pacific/Kiritimati" },
+      { from: -limit + span, to: -limit, timeZone: "America/Los_Angeles" },
+      { from: limit - span, to: limit, ...localZone },
+      { from: -limit + span, to: -limit, ...localZone },
     ]
     for (const { from, to, timeZone } of ranges) {
       const options = { timeZone, weekendDays: [] }
@@ -841,6 +872,20 @@ describe("countBusinessDays", () => {
       const count = countBusinessDays("2020-01-01", "2030-01-01", { timeZone: "Asia/Tokyo" })
       expect(count).toBe(2609)
       expect(formatParts.mock.calls.length).toBeLessThanOrEqual(count * 2)
+    } finally {
+      formatParts.mockRestore()
+    }
+  })
+
+  it("checks long ranges in the runtime zone without formatting each candidate date", () => {
+    const formatParts = vi.spyOn(Intl.DateTimeFormat.prototype, "formatToParts")
+    try {
+      const from = "2020-01-01"
+      const to = "2030-01-01"
+      expect(countBusinessDays(from, to)).toBe(2609)
+      expect(countBusinessDays(from, to, localZone)).toBe(2609)
+      expect(createBusinessCalendar(localZone).countBusinessDays(from, to)).toBe(2609)
+      expect(formatParts).not.toHaveBeenCalled()
     } finally {
       formatParts.mockRestore()
     }

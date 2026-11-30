@@ -28,6 +28,7 @@ try {
     type: "module",
   }))
   copyFileSync(join(root, "test", "package-consumer.mts"), join(consumer, "consumer.mts"))
+  copyFileSync(join(root, "test", "package-time-zone.mjs"), join(consumer, "package-time-zone.mjs"))
 
   execFileSync(process.execPath, [
     npm, "install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund",
@@ -39,6 +40,11 @@ try {
     "--target", "ES2020", "consumer.mts",
   ], { cwd: consumer, stdio: "inherit" })
   execFileSync(process.execPath, ["consumer.mjs"], { cwd: consumer, stdio: "inherit" })
+  execFileSync(process.execPath, ["package-time-zone.mjs"], {
+    cwd: consumer,
+    env: { ...process.env, TZ: "Pacific/Apia" },
+    stdio: "inherit",
+  })
   console.log(`Verified ${filename}: installed ESM imports, TypeScript types, and usage examples.`)
 } finally {
   const directory = realpathSync(consumer)

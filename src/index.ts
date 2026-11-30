@@ -24,6 +24,8 @@ const DEFAULT_WEEKEND_DAYS: ReadonlySet<number> = new Set([0, 6])
 const ONE_DAY_MS = 86_400_000
 const HALF_DAY_MS = ONE_DAY_MS / 2
 const MAX_DATE_MS = 8_640_000_000_000_000
+const DAY_PROBE_LIMIT_MS = MAX_DATE_MS - 2 * ONE_DAY_MS
+const MIN_LOCAL_COUNT_DAYS = 30
 // A local calendar date can extend one day beyond the UTC Date limits.
 const MAX_CALENDAR_DAY_MS = MAX_DATE_MS + ONE_DAY_MS
 const GREGORIAN_CYCLE_MS = 146_097 * ONE_DAY_MS
@@ -152,7 +154,7 @@ function dayStart(day: number, formatter: Intl.DateTimeFormat): Date | undefined
 }
 
 function dayExists(day: number, formatter: Intl.DateTimeFormat): boolean {
-  if (Math.abs(day) < MAX_DATE_MS - 2 * ONE_DAY_MS) {
+  if (Math.abs(day) < DAY_PROBE_LIMIT_MS) {
     // Any instant on the requested date proves it exists. UTC noon usually suffices.
     const noon = day + HALF_DAY_MS
     const followingDay = day + ONE_DAY_MS
@@ -170,6 +172,26 @@ function dayExists(day: number, formatter: Intl.DateTimeFormat): boolean {
 
   // Confirm dates near transitions and the Date limits with the day-start search.
   return dayStart(day, formatter) !== undefined
+}
+
+function matchesLocalDate(instant: Date, utcDate: Date): boolean {
+  return instant.getFullYear() === utcDate.getUTCFullYear()
+    && instant.getMonth() === utcDate.getUTCMonth()
+    && instant.getDate() === utcDate.getUTCDate()
+}
+
+function localDayExists(day: number, formatter: Intl.DateTimeFormat): boolean {
+  if (Math.abs(day) < DAY_PROBE_LIMIT_MS) {
+    const utcDate = new Date(day)
+    const noon = day + HALF_DAY_MS
+    const probe = new Date(noon)
+    if (matchesLocalDate(probe, utcDate)) return true
+
+    probe.setTime(noon + probe.getTimezoneOffset() * 60_000)
+    if (matchesLocalDate(probe, utcDate)) return true
+  }
+
+  return dayExists(day, formatter)
 }
 
 function weekdayOf(day: number): number {
@@ -395,8 +417,12 @@ function countBusinessDaysBetween(
     return count
   }
 
+  // Check the current zone at call time, since a reusable calendar keeps its original zone.
+  const useLocalDates = Math.abs(calendarDaysBetween(start, end)) >= MIN_LOCAL_COUNT_DAYS
+    && formatter.resolvedOptions().timeZone === new Intl.DateTimeFormat().resolvedOptions().timeZone
+  const exists = useLocalDates ? localDayExists : dayExists
   for (let day = first; ; day += step) {
-    if (isScheduledBusinessDay(day, rules) && dayExists(day, formatter)) count += direction
+    if (isScheduledBusinessDay(day, rules) && exists(day, formatter)) count += direction
     if (day === end) return count
   }
 }
